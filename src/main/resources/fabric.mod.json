@@ -1,0 +1,37 @@
+{
+	"schemaVersion": 1,
+	"id": "blisssmp",
+	"version": "${version}",
+	"name": "Bliss SMP",
+	"description": "Bliss SMP knockoff",
+	"authors": [
+		"Me!"
+	],
+	"contact": {
+		"homepage": "https://fabricmc.net/",
+		"sources": "https://github.com/FabricMC/fabric-example-mod"
+	},
+	"license": "CC0-1.0",
+	"icon": "assets/blisssmp/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"net.mcobsession.blisssmp.BlissSMP"
+		],
+		"fabric-datagen": [
+			"net.mcobsession.blisssmp.BlissSMPDataGenerator"
+		],
+		"client": [
+			"net.mcobsession.blisssmp.BlissSMPClient"
+		]
+	},
+	"mixins": [
+		"blisssmp.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=0.18.4",
+		"minecraft": "~1.21",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}
