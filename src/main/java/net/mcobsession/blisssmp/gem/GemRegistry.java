@@ -2,7 +2,6 @@ package net.mcobsession.blisssmp.gem;
 
 import net.mcobsession.blisssmp.gem.impl.PuffGem;
 import net.minecraft.item.Item;
-import net.mcobsession.blisssmp.item.PuffGemItem;
 import net.mcobsession.blisssmp.registry.ModItems;
 
 import java.util.HashMap;

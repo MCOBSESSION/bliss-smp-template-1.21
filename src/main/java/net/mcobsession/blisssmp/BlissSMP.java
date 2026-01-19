@@ -51,7 +51,9 @@ public class BlissSMP implements ModInitializer {
 		PayloadTypeRegistry.playC2S().register(DoubleJumpPayload.ID, DoubleJumpPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(DashPayload.ID, DashPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(BreezyBashPayload.ID, BreezyBashPayload.CODEC);
-		PayloadTypeRegistry.playC2S().register(GroupBashPayload.ID, GroupBashPayload.CODEC);
+
+		// Register S2C payload types
+		PayloadTypeRegistry.playS2C().register(CooldownSyncPayload.ID, CooldownSyncPayload.CODEC);
 
 		// Register handlers
 		ServerPlayNetworking.registerGlobalReceiver(DoubleJumpPayload.ID, (payload, context) -> {
@@ -88,19 +90,6 @@ public class BlissSMP implements ModInitializer {
 						player.sendMessage(Text.literal("Target not found!")
 								.formatted(net.minecraft.util.Formatting.RED), true);
 					}
-				} else {
-					player.sendMessage(Text.literal("You need to hold a Puff Gem!")
-							.formatted(net.minecraft.util.Formatting.RED), true);
-				}
-			});
-		});
-
-		ServerPlayNetworking.registerGlobalReceiver(GroupBashPayload.ID, (payload, context) -> {
-			context.player().getServer().execute(() -> {
-				ServerPlayerEntity player = context.player();
-				LOGGER.info("Group Bash packet received from player: " + player.getName().getString());
-				if (hasActivePuffGem(player)) {
-					PuffGem.handleGroupBreezyBash(player);
 				} else {
 					player.sendMessage(Text.literal("You need to hold a Puff Gem!")
 							.formatted(net.minecraft.util.Formatting.RED), true);

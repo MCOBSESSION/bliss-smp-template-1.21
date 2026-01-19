@@ -1,8 +1,6 @@
 package net.mcobsession.blisssmp.event;
 
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
-import net.minecraft.entity.damage.DamageSource;
-import net.minecraft.server.network.ServerPlayerEntity;
 import net.mcobsession.blisssmp.energy.EnergyHelper;
 
 public class PlayerDeathHandler {

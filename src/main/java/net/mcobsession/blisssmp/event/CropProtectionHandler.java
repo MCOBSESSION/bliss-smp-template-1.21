@@ -1,6 +1,5 @@
 package net.mcobsession.blisssmp.event;
 
-import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.minecraft.block.FarmlandBlock;
 import net.minecraft.util.ActionResult;

@@ -1,8 +1,11 @@
 package net.mcobsession.blisssmp.gem.impl;
 
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.mcobsession.blisssmp.gem.Gem;
+import net.mcobsession.blisssmp.network.CooldownSyncPayload;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.particle.ParticleTypes;
@@ -14,7 +17,6 @@ import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.World;
 
 import java.util.HashMap;
 import java.util.List;
@@ -23,11 +25,10 @@ import java.util.UUID;
 
 public class PuffGem implements Gem {
 
-    // Cooldown tracking
+    // Cooldown tracking (server-side)
     private static final Map<UUID, Long> doubleJumpCooldowns = new HashMap<>();
     private static final Map<UUID, Long> dashCooldowns = new HashMap<>();
     private static final Map<UUID, Long> breezyBashCooldowns = new HashMap<>();
-    private static final Map<UUID, Long> groupBashCooldowns = new HashMap<>();
 
     // Entity tracking for Breezy Bash pull-down
     private static final Map<UUID, Entity> bashedEntities = new HashMap<>();
@@ -37,7 +38,6 @@ public class PuffGem implements Gem {
     private static final int DOUBLE_JUMP_COOLDOWN = 5 * 20; // 5 seconds
     private static final int DASH_COOLDOWN = 45 * 20; // 45 seconds
     private static final int BREEZY_BASH_COOLDOWN = 45 * 20; // 45 seconds
-    private static final int GROUP_BASH_COOLDOWN = 75 * 20; // 75 seconds (1:15 mins)
 
     @Override
     public String getId() {
@@ -59,12 +59,12 @@ public class PuffGem implements Gem {
         // Called every tick when player is holding the gem
         if (player instanceof ServerPlayerEntity serverPlayer) {
             tick(serverPlayer);
+            sendCooldownUpdates(serverPlayer);
         }
     }
 
     @Override
     public void onEquip(PlayerEntity player) {
-        // Called when gem is equipped
         if (player instanceof ServerPlayerEntity serverPlayer) {
             serverPlayer.sendMessage(Text.literal("Puff Gem equipped!")
                     .formatted(Formatting.AQUA), true);
@@ -73,28 +73,21 @@ public class PuffGem implements Gem {
 
     @Override
     public void onUnequip(PlayerEntity player) {
-        // Called when gem is unequipped
         // Clean up any ongoing effects if needed
     }
 
     @Override
     public void onAbilityUse(PlayerEntity player) {
-        // This is called when the ability key (R) is pressed
-        // You can add a custom ability here, or leave it empty if abilities
-        // are handled through other means (dash, bash, etc.)
+        // Not used
     }
 
     @Override
     public boolean canUsePassives(PlayerEntity player) {
-        // Passives: Fall damage immunity, auto-enchants, sculk silence, crop-trample immunity
-        // Always allow passives unless player is dead or in creative
         return player.isAlive() && !player.isCreative();
     }
 
     @Override
     public boolean canUseAbilities(PlayerEntity player) {
-        // Abilities: Double jump, dash, breezy bash
-        // Allow abilities if player is alive and not in creative
         return player.isAlive() && !player.isCreative();
     }
 
@@ -116,9 +109,9 @@ public class PuffGem implements Gem {
             }
         }
 
-        // Apply double jump velocity (wind charge × 1.5)
+        // Apply double jump velocity
         Vec3d velocity = player.getVelocity();
-        double upwardBoost = 1.5; // Wind charge is ~0.6, × 1.5 = 0.9
+        double upwardBoost = 0.85;
 
         player.setVelocity(velocity.x, upwardBoost, velocity.z);
         player.velocityModified = true;
@@ -137,7 +130,7 @@ public class PuffGem implements Gem {
         doubleJumpCooldowns.put(playerId, currentTime);
     }
 
-    // ========== DASH ==========
+    // ========== DASH (15 blocks + damage) ==========
     public static void handleDash(ServerPlayerEntity player) {
         UUID playerId = player.getUuid();
         long currentTime = player.getWorld().getTime();
@@ -158,28 +151,76 @@ public class PuffGem implements Gem {
         // Get player's look direction
         Vec3d lookVec = player.getRotationVec(1.0f);
 
-        // Dash distance: 10-15 blocks (using 12.5 average)
-        double dashPower = 2.5; // Horizontal velocity multiplier
+        // Dash 15 blocks (velocity calculation: 15 blocks / time)
+        double dashPower = 3.0; // Horizontal velocity multiplier for 15 blocks
 
         player.setVelocity(
                 lookVec.x * dashPower,
-                2, // Slight upward boost to clear small obstacles
+                0.2, // Slight upward boost
                 lookVec.z * dashPower
         );
         player.velocityModified = true;
 
-        // Effects
-  //      ServerWorld world = (ServerWorld) player.getWorld();
-    //    world.spawnParticles(ParticleTypes.POOF,
-    //            player.getX(), player.getY() + 1, player.getZ(),
-    //            30, 0.3, 0.5, 0.3, 0.15);
+        // Deal 2.5 hearts (5 damage) to player
+        player.damage(player.getDamageSources().generic(), 5.0f);
 
- //       world.playSound(null, player.getBlockPos(),
-  //              SoundEvents.ENTITY_BREEZE_SHOOT,
-  //              SoundCategory.PLAYERS, 1.0f, 1.5f);
-//
+        // Effects
+        ServerWorld world = (ServerWorld) player.getWorld();
+        world.spawnParticles(ParticleTypes.POOF,
+                player.getX(), player.getY() + 1, player.getZ(),
+                30, 0.3, 0.5, 0.3, 0.15);
+
+        world.playSound(null, player.getBlockPos(),
+                SoundEvents.ENTITY_BREEZE_SHOOT,
+                SoundCategory.PLAYERS, 1.0f, 1.5f);
+
         // Set cooldown
         dashCooldowns.put(playerId, currentTime);
+
+        // Schedule entity damage checks along dash path
+        scheduleDashDamage(player, lookVec);
+    }
+
+    private static void scheduleDashDamage(ServerPlayerEntity player, Vec3d direction) {
+        ServerWorld world = (ServerWorld) player.getWorld();
+        Vec3d startPos = player.getPos();
+
+        // Check for entities in dash path over next 15 ticks (~0.75 seconds of dash)
+        for (int i = 0; i < 15; i++) {
+            final int tick = i;
+            world.getServer().execute(() -> {
+                if (player.isRemoved() || !player.isAlive()) return;
+
+                // Calculate position along dash path
+                Vec3d checkPos = startPos.add(
+                        direction.x * tick * 1.0,
+                        0,
+                        direction.z * tick * 1.0
+                );
+
+                // Check for entities in a small radius around the dash path
+                Box checkBox = new Box(
+                        checkPos.subtract(1, 1, 1),
+                        checkPos.add(1, 2, 1)
+                );
+
+                List<Entity> entities = world.getOtherEntities(player, checkBox,
+                        entity -> entity instanceof LivingEntity);
+
+                for (Entity entity : entities) {
+                    if (entity instanceof LivingEntity living) {
+                        // Create custom damage source with player as attacker
+                        DamageSource dashDamage = player.getDamageSources().playerAttack(player);
+                        living.damage(dashDamage, 5.0f); // 2.5 hearts
+
+                        // Visual feedback
+                        world.spawnParticles(ParticleTypes.CRIT,
+                                entity.getX(), entity.getY() + 1, entity.getZ(),
+                                10, 0.3, 0.3, 0.3, 0.1);
+                    }
+                }
+            });
+        }
     }
 
     // ========== BREEZY BASH (Single Target) ==========
@@ -201,8 +242,8 @@ public class PuffGem implements Gem {
         }
 
         if (target instanceof LivingEntity) {
-            // Launch entity 40-50 blocks up (using 45 average)
-            double upwardVelocity = 2.8; // ~45 blocks height
+            // Launch entity 40-50 blocks up
+            double upwardVelocity = 2.8;
 
             target.setVelocity(
                     target.getVelocity().x * 0.1,
@@ -232,72 +273,7 @@ public class PuffGem implements Gem {
         }
     }
 
-    // ========== BREEZY BASH (Group) ==========
-    public static void handleGroupBreezyBash(ServerPlayerEntity player) {
-        UUID playerId = player.getUuid();
-        long currentTime = player.getWorld().getTime();
-
-        // Check cooldown
-        if (groupBashCooldowns.containsKey(playerId)) {
-            long lastUse = groupBashCooldowns.get(playerId);
-            long ticksRemaining = GROUP_BASH_COOLDOWN - (currentTime - lastUse);
-
-            if (ticksRemaining > 0) {
-                int secondsRemaining = (int) Math.ceil(ticksRemaining / 20.0);
-                player.sendMessage(Text.literal("Group Bash on cooldown: " + secondsRemaining + "s")
-                        .formatted(Formatting.RED), true);
-                return;
-            }
-        }
-
-        World world = player.getWorld();
-        Vec3d playerPos = player.getPos();
-
-        // Get all entities within 4 blocks
-        Box searchBox = new Box(playerPos.subtract(4, 4, 4), playerPos.add(4, 4, 4));
-        List<Entity> nearbyEntities = world.getOtherEntities(player, searchBox,
-                entity -> entity instanceof LivingEntity && !(entity instanceof PlayerEntity && ((PlayerEntity) entity).isCreative()));
-
-        int hitCount = 0;
-        for (Entity entity : nearbyEntities) {
-            // Calculate direction away from player
-            Vec3d direction = entity.getPos().subtract(playerPos).normalize();
-
-            // Launch entity ~20 blocks away (up and back)
-            double horizontalPower = 1.5;
-            double upwardPower = 1.2;
-
-            entity.setVelocity(
-                    direction.x * horizontalPower,
-                    upwardPower,
-                    direction.z * horizontalPower
-            );
-            entity.velocityModified = true;
-            hitCount++;
-        }
-
-        if (hitCount > 0) {
-            // Effects
-            ServerWorld serverWorld = (ServerWorld) world;
-            serverWorld.spawnParticles(ParticleTypes.GUST_EMITTER_LARGE,
-                    playerPos.x, playerPos.y + 1, playerPos.z,
-                    50, 4, 2, 4, 0.1);
-
-            serverWorld.playSound(null, player.getBlockPos(),
-                    SoundEvents.ENTITY_BREEZE_WIND_BURST.value(),
-                    SoundCategory.PLAYERS, 2.0f, 0.6f);
-
-            player.sendMessage(Text.literal("Group Breezy Bash! Hit " + hitCount + " entities!")
-                    .formatted(Formatting.AQUA), true);
-
-            // Set cooldown
-            groupBashCooldowns.put(playerId, currentTime);
-        } else {
-            player.sendMessage(Text.literal("No entities nearby!").formatted(Formatting.GRAY), true);
-        }
-    }
-
-    // ========== TICK HANDLER (for pull-down mechanic) ==========
+    // ========== TICK HANDLER ==========
     public static void tick(ServerPlayerEntity player) {
         UUID playerId = player.getUuid();
 
@@ -308,18 +284,16 @@ public class PuffGem implements Gem {
             long currentTime = player.getWorld().getTime();
             long timeSinceLaunch = currentTime - launchTime;
 
-            // Pull down after ~2 seconds (40 ticks) at apex
+            // Pull down after ~2 seconds at apex
             if (timeSinceLaunch > 40 && timeSinceLaunch < 45) {
                 if (target != null && !target.isRemoved()) {
-                    // Strong downward pull
                     target.setVelocity(
                             target.getVelocity().x,
-                            -3.5, // Strong downward velocity
+                            -3.5,
                             target.getVelocity().z
                     );
                     target.velocityModified = true;
 
-                    // Effect
                     ServerWorld world = (ServerWorld) player.getWorld();
                     world.spawnParticles(ParticleTypes.GUST_EMITTER_SMALL,
                             target.getX(), target.getY(), target.getZ(),
@@ -332,6 +306,39 @@ public class PuffGem implements Gem {
                 bashedEntities.remove(playerId);
                 bashLaunchTimes.remove(playerId);
             }
+        }
+    }
+
+    // ========== COOLDOWN SYNC ==========
+    private void sendCooldownUpdates(ServerPlayerEntity player) {
+        UUID playerId = player.getUuid();
+        long currentTime = player.getWorld().getTime();
+
+        // Double Jump cooldown
+        if (doubleJumpCooldowns.containsKey(playerId)) {
+            long ticksRemaining = DOUBLE_JUMP_COOLDOWN - (currentTime - doubleJumpCooldowns.get(playerId));
+            int secondsRemaining = Math.max(0, (int) Math.ceil(ticksRemaining / 20.0));
+            ServerPlayNetworking.send(player, new CooldownSyncPayload("double_jump", secondsRemaining));
+        } else {
+            ServerPlayNetworking.send(player, new CooldownSyncPayload("double_jump", 0));
+        }
+
+        // Dash cooldown
+        if (dashCooldowns.containsKey(playerId)) {
+            long ticksRemaining = DASH_COOLDOWN - (currentTime - dashCooldowns.get(playerId));
+            int secondsRemaining = Math.max(0, (int) Math.ceil(ticksRemaining / 20.0));
+            ServerPlayNetworking.send(player, new CooldownSyncPayload("dash", secondsRemaining));
+        } else {
+            ServerPlayNetworking.send(player, new CooldownSyncPayload("dash", 0));
+        }
+
+        // Breezy Bash cooldown
+        if (breezyBashCooldowns.containsKey(playerId)) {
+            long ticksRemaining = BREEZY_BASH_COOLDOWN - (currentTime - breezyBashCooldowns.get(playerId));
+            int secondsRemaining = Math.max(0, (int) Math.ceil(ticksRemaining / 20.0));
+            ServerPlayNetworking.send(player, new CooldownSyncPayload("breezy_bash", secondsRemaining));
+        } else {
+            ServerPlayNetworking.send(player, new CooldownSyncPayload("breezy_bash", 0));
         }
     }
 }

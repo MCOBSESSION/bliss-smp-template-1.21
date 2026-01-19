@@ -6,5 +6,9 @@
   "item.blisssmpmod.puff_gem": "Puff Gem",
   "item.blisssmpmod.speed_gem": "Speed Gem",
   "item.blisssmpmod.strength_gem": "Strength Gem",
-  "item.blisssmpmod.wealth_gem": "Wealth Gem"
+  "item.blisssmpmod.wealth_gem": "Wealth Gem",
+
+  "death.attack.dash": "%1$s was dashed through by %2$s",
+  "death.attack.dash.player": "%1$s was dashed through by %2$s"
+
 }
